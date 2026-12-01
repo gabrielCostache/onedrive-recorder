@@ -61,6 +61,7 @@ function render() {
     info.append(title, meta);
     const actions = document.createElement('div'); actions.className = 'row-actions';
     actions.append(button('Fișier ↗', () => api.showFile(item.id)));
+    if (item.status === 'ready' && !item.seekable) actions.append(button('Repară derularea', async () => { state = await api.repair(item.id); render(); message('Reparat. Poți derula clipul. OneDrive încarcă versiunea nouă, iar linkul rămâne același.'); }));
     if (item.linkable) actions.append(button('Copiază link', () => copyLink(item.id), 'secondary link'));
     else if (item.status === 'ready' && !item.legacy) actions.append(button('Partajează în OneDrive ↗', async () => { await api.shareFile(item.id); message('Fișierul este selectat în folderul OneDrive. Folosește Share / Partajare din meniul OneDrive pentru a crea și copia linkul.'); }));
     row.append(play, info, actions); $('recordings').append(row);
@@ -197,7 +198,7 @@ async function begin() {
   try { completed = await api.countdown(); } finally { countingDown = false; }
   if (!completed || cancelled || recordTracks.some(track => track.readyState !== 'live')) { const reason = writeError?.message; await idle(); return message(reason || 'Înregistrarea a fost anulată.', Boolean(reason)); }
   const id = activeId = await api.start($('title').value || 'Înregistrare ' + new Date().toLocaleDateString('ro-RO'));
-  mediaRecorder = new MediaRecorder(new MediaStream(recordTracks), { mimeType, videoBitsPerSecond: 4500000 });
+  mediaRecorder = new MediaRecorder(new MediaStream(recordTracks), { mimeType, videoBitsPerSecond: 4500000, videoKeyFrameIntervalDuration: 2000 });
   mediaRecorder.ondataavailable = event => {
     if (!event.data.size) return;
     saving = saving.then(async () => {
@@ -260,6 +261,9 @@ $('setup-return').onclick = () => { showSetup = false; render(); };
 $('library-nav').onclick = () => $('library').scrollIntoView({ behavior: 'smooth' });
 $('new-recording').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 document.querySelectorAll('[data-close]').forEach(element => element.onclick = () => $(element.dataset.close).close());
+document.querySelectorAll('[data-skip]').forEach(element => element.onclick = () => { const video = $('preview'); video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + Number(element.dataset.skip))); });
+$('speed').onchange = () => { $('preview').playbackRate = Number($('speed').value); };
+$('preview').addEventListener('loadedmetadata', () => { $('preview').playbackRate = Number($('speed').value); });
 $('preview-dialog').addEventListener('close', () => { $('preview').pause(); $('preview').removeAttribute('src'); $('preview').load(); });
 $('preview').addEventListener('error', () => { if ($('preview').hasAttribute('src')) message('Fișierul local nu poate fi redat. Verifică dacă există; o înregistrare întreruptă poate fi incompletă.', true); });
 api.onStateChanged(value => { state = value; render(); });
