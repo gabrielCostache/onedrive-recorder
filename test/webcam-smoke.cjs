@@ -133,9 +133,11 @@ const os = require('node:os');
     await page.evaluate(() => stop());
     await expect(page.locator('.recording-row')).toHaveCount(2, { timeout: 15000 });
     await expect.poll(() => page.evaluate(() => busyRecording)).toBe(false);
-    const closed = app.waitForEvent('close');
+    const closed = process.platform === 'darwin' ? null : app.waitForEvent('close');
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('index.html')).close(); });
-    await closed;
+    // macOS apps stay running without windows; there the overlays must still be gone.
+    if (closed) await closed;
+    else await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(0);
     console.log('PASS: automatic personal OneDrive, bubble shapes, resize, background effects, window compositing, pause, restart, discard, highlights, countdown cancel, camera-only, link.');
   } finally { await app.close().catch(() => {}); await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
