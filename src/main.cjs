@@ -1,18 +1,25 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, dialog, protocol, net, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, dialog, protocol, net, powerSaveBlocker, clipboard } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { recordingFileName, rebaseRecordings, verifyWritableFolder } = require('./local-storage.cjs');
+const onedrive = require('./onedrive.cjs');
+const { createOverlays } = require('./overlays.cjs');
 
 const legacyUserDataDir = app.getPath('userData');
 const stableUserDataDir = path.join(app.getPath('appData'), 'OneDrive Recorder');
 if (path.resolve(legacyUserDataDir) !== path.resolve(stableUserDataDir)) app.setPath('userData', stableUserDataDir);
+// The portable exe starts slowly, so repeated double-clicks are likely; two copies would overwrite the library.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', () => { if (win && !win.isDestroyed() && !active) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'recording', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }]);
-let win, dataDir, config = {}, library = [], destinationPath = '', starting = false, active, captureSource, startupNotice = '';
-const page = pathToFileURL(path.join(__dirname, 'index.html')).href;
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }, { scheme: 'recording', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }]);
+let win, dataDir, config = {}, library = [], destinationPath = '', starting = false, active, captureSource, recordingSource, linking = false, startupNotice = '';
+const page = 'app://recorder/index.html';
+const vendorDir = path.dirname(require.resolve('@mediapipe/tasks-vision'));
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.tflite': 'application/octet-stream' };
 
 function readJSON(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -23,12 +30,14 @@ function saveJSON(name, value) {
   fs.writeFileSync(destination + '.tmp', JSON.stringify(value, null, 2), { mode: 0o600 });
   fs.renameSync(destination + '.tmp', destination);
 }
+const overlays = createOverlays((channel, value) => send(channel, value));
 function saveLibrary() { saveJSON('library.json', library); }
 function send(channel, value) { if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, value); }
 function publicState() {
-  return { ready: Boolean(destinationPath), destinationPath, notice: startupNotice,
+  return { ready: Boolean(destinationPath), destinationPath, notice: startupNotice, autoLink: Boolean(config.autoLink), personalFolder: Boolean(onedrive.detectPersonalFolder()),
     recordings: library.map(item => ({ id: item.id, title: item.title, createdAt: item.createdAt,
       status: item.status, duration: item.duration, bytes: item.bytes, fileName: item.fileName,
+      synced: Boolean(item.synced), linkable: Boolean(item.fileName) && item.status === 'ready' && onedrive.isManaged(fileOf(item)),
       legacy: !item.fileName })) };
 }
 function requireReady() {
@@ -54,17 +63,88 @@ function handle(channel, fn) {
   });
 }
 
-handle('state', () => publicState());
-handle('choose-folder', async () => {
-  if (active || starting) throw new Error('Oprește înregistrarea înainte de a schimba folderul.');
-  const result = await dialog.showOpenDialog(win, { title: 'Alege folderul OneDrive sincronizat', properties: ['openDirectory', 'createDirectory'] });
-  if (result.canceled || !result.filePaths[0]) return publicState();
-  const selected = await verifyWritableFolder(result.filePaths[0]);
+async function setDestination(folder) {
+  const selected = await verifyWritableFolder(folder);
   if (await rebaseRecordings(library, config.destinationPath, selected)) saveLibrary();
   destinationPath = selected;
   config.destinationPath = selected;
   saveJSON('config.json', config);
   startupNotice = '';
+  await deliverStaged();
+}
+async function usePersonalOneDrive() {
+  const root = onedrive.detectPersonalFolder();
+  if (!root) throw new Error('Nu am găsit OneDrive personal pe acest calculator. Autentifică-te în aplicația OneDrive sau alege folderul manual.');
+  const folder = path.join(root, 'OneDrive Recorder');
+  await fsp.mkdir(folder, { recursive: true });
+  await setDestination(folder);
+}
+// Recordings are written outside OneDrive and moved in complete, so half-written files are never uploaded.
+const stagingDir = () => path.join(dataDir, 'staging');
+const isStaged = item => Boolean(item.fileName) && path.dirname(item.path) === stagingDir();
+async function deliver(item) {
+  const target = path.join(destinationPath, item.fileName);
+  if (fs.existsSync(target)) throw new Error('Există deja un fișier cu acest nume în folderul ales.');
+  try { await fsp.rename(item.path, target); }
+  catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    const partial = path.join(destinationPath, '~' + item.id + '.tmp');
+    try { await fsp.copyFile(item.path, partial); await fsp.rename(partial, target); }
+    catch (failure) { await fsp.rm(partial, { force: true }).catch(() => {}); throw failure; }
+    await fsp.rm(item.path, { force: true }).catch(() => {});
+  }
+  item.path = target;
+}
+async function deliverStaged() {
+  for (const item of library) {
+    if (!isStaged(item) || active?.item === item || !fs.existsSync(item.path)) continue;
+    try { await deliver(item); saveLibrary(); trackSync(item); } catch {}
+  }
+}
+async function trackSync(item) {
+  if (item.synced || isStaged(item) || !onedrive.isManaged(fileOf(item))) return;
+  try { item.synced = await onedrive.waitUntilSynced(fileOf(item), 3600); } catch {}
+  if (!item.synced || !library.includes(item)) return;
+  try { saveLibrary(); } catch {}
+  send('state-changed', publicState());
+}
+async function shareLink(item) {
+  if (isStaged(item) || !onedrive.isManaged(fileOf(item))) throw new Error('Linkul direct este disponibil pentru clipurile aflate în folderul OneDrive.');
+  if (!fs.existsSync(fileOf(item))) throw new Error('Fișierul nu mai există în folderul OneDrive ales.');
+  if (linking) throw new Error('Se creează deja un link. Așteaptă câteva secunde.');
+  linking = true;
+  try {
+    if (!item.synced) {
+      if (!await onedrive.waitUntilSynced(fileOf(item), 1800)) throw new Error('OneDrive nu a terminat de încărcat clipul. Verifică dacă sincronizarea rulează și reîncearcă.');
+      item.synced = true; saveLibrary(); send('state-changed', publicState());
+    }
+    return await onedrive.copyLink(fileOf(item), clipboard);
+  } finally { linking = false; }
+}
+
+handle('state', () => publicState());
+handle('use-onedrive', async () => {
+  if (active || starting) throw new Error('Oprește înregistrarea înainte de a schimba folderul.');
+  await usePersonalOneDrive();
+  return publicState();
+});
+handle('set-auto-link', value => { config.autoLink = Boolean(value); saveJSON('config.json', config); });
+handle('copy-link', id => shareLink(record(id)));
+handle('camera-style', value => overlays.setStyle(value));
+handle('bubble', (visible, deviceId, style) => { if (visible) overlays.showBubble(String(deviceId || ''), style); else overlays.closeBubble(); });
+handle('countdown', () => { win.minimize(); return overlays.runCountdown(overlays.displayOf(recordingSource)); });
+handle('controls', visible => {
+  if (visible) return overlays.showControls(overlays.displayOf(recordingSource), Boolean(recordingSource?.id.startsWith('screen:')));
+  overlays.hideControls(); overlays.cancelCountdown();
+  if (win.isMinimized()) win.restore();
+});
+handle('controls-state', value => overlays.update({ time: String(value?.time || ''), paused: Boolean(value?.paused) }));
+handle('camera-only', () => { recordingSource = undefined; });
+handle('choose-folder', async () => {
+  if (active || starting) throw new Error('Oprește înregistrarea înainte de a schimba folderul.');
+  const result = await dialog.showOpenDialog(win, { title: 'Alege folderul OneDrive sincronizat', properties: ['openDirectory', 'createDirectory'] });
+  if (result.canceled || !result.filePaths[0]) return publicState();
+  await setDestination(result.filePaths[0]);
   return publicState();
 });
 handle('sources', async () => {
@@ -77,18 +157,23 @@ handle('select-source', id => {
   requireReady();
   captureSource = win.captureSources?.find(source => source.id === id);
   if (!captureSource) throw new Error('Selectează din nou ecranul sau fereastra.');
+  recordingSource = captureSource;
+  overlays.prepare(captureSource);
 });
 handle('record-start', async title => {
   requireReady();
   if (active || starting) throw new Error('Există deja o înregistrare activă.');
-  const disk = fs.statfsSync(destinationPath);
-  if (disk.bavail * disk.bsize < 100 * 1024 * 1024) throw new Error('Spațiu insuficient în folderul ales. Eliberează cel puțin 100 MB.');
+  fs.mkdirSync(stagingDir(), { recursive: true });
+  for (const folder of [destinationPath, stagingDir()]) {
+    const disk = fs.statfsSync(folder);
+    if (disk.bavail * disk.bsize < 100 * 1024 * 1024) throw new Error('Spațiu insuficient pe disc. Eliberează cel puțin 100 MB.');
+  }
   starting = true;
   const id = randomUUID();
   const createdAt = new Date().toISOString();
   const fileName = recordingFileName(title, createdAt, id);
   const item = { id, title: String(title || 'Înregistrare').trim().slice(0, 120) || 'Înregistrare', createdAt,
-    status: 'recording', duration: 0, bytes: 0, fileName, path: path.join(destinationPath, fileName) };
+    status: 'recording', duration: 0, bytes: 0, fileName, path: path.join(stagingDir(), fileName) };
   try {
     const file = await fsp.open(fileOf(item), 'wx', 0o600);
     active = { item, file, queue: Promise.resolve(), failure: null, blocker: powerSaveBlocker.start('prevent-display-sleep') };
@@ -126,9 +211,25 @@ handle('record-finish', async (id, duration, interrupted = false) => {
   powerSaveBlocker.stop(current.blocker);
   current.item.status = current.failure || interrupted || !current.item.bytes ? 'interrupted' : 'ready';
   current.item.duration = Number.isFinite(duration) ? Math.max(0, duration) : 0;
+  let undelivered;
+  try { await deliver(current.item); } catch (error) { undelivered = error; }
   active = undefined;
   saveLibrary();
-  if (current.failure) throw new Error('Scrierea a eșuat; fișierul parțial a fost păstrat în folderul ales.');
+  trackSync(current.item);
+  if (current.failure) throw new Error('Scrierea a eșuat; fișierul parțial a fost păstrat.');
+  if (undelivered) throw new Error('Clipul este salvat pe acest calculator, dar nu a putut fi mutat în folderul ales. Se reîncearcă la următoarea pornire.');
+  return publicState();
+});
+handle('record-discard', async id => {
+  if (!active || active.item.id !== id) throw new Error('Înregistrare inactivă.');
+  const current = active;
+  await current.queue.catch(() => {});
+  await current.file.close().catch(() => {});
+  powerSaveBlocker.stop(current.blocker);
+  active = undefined;
+  library = library.filter(item => item !== current.item);
+  saveLibrary();
+  await fsp.rm(current.item.path, { force: true });
   return publicState();
 });
 handle('show-file', id => {
@@ -157,14 +258,15 @@ function createWindow() {
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.on('render-process-gone', async () => {
     const interrupted = active;
+    overlays.destroy();
     if (interrupted) {
       await interrupted.queue.catch(() => {});
       await interrupted.file.close().catch(() => {});
       powerSaveBlocker.stop(interrupted.blocker);
       interrupted.item.status = 'interrupted'; active = undefined;
-      try { saveLibrary(); } catch {}
+      try { saveLibrary(); await deliverStaged(); } catch {}
     }
-    startupNotice = 'Interfața s-a închis neașteptat. Fișierul parțial a fost păstrat în folderul ales.';
+    startupNotice = 'Interfața s-a închis neașteptat. Fișierul parțial a fost păstrat.';
     if (win && !win.isDestroyed()) {
       const crashedWindow = win;
       createWindow();
@@ -177,7 +279,9 @@ function createWindow() {
       dialog.showMessageBoxSync(win, { type: 'info', message: 'Înregistrarea este în curs.', detail: 'Oprește înregistrarea înainte de a închide aplicația.' });
     }
   });
-  win.loadFile(path.join(__dirname, 'index.html'));
+  const created = win;
+  win.on('closed', () => { if (win === created) overlays.destroy(); });
+  win.loadURL(page);
 }
 
 app.whenReady().then(async () => {
@@ -204,6 +308,22 @@ app.whenReady().then(async () => {
     try { destinationPath = await verifyWritableFolder(config.destinationPath); }
     catch { startupNotice = 'Folderul OneDrive salvat nu este disponibil. Alege-l din nou; videoclipurile existente nu au fost mutate.'; }
   }
+  if (!config.destinationPath && onedrive.detectPersonalFolder()) {
+    try { await usePersonalOneDrive(); } catch {} // onboarding lets the user choose instead
+  }
+  if (destinationPath) await deliverStaged();
+  // Refreshes recent badges without starting one helper process per old recording.
+  for (const item of library.filter(row => row.status === 'ready' && !row.synced).slice(0, 5)) trackSync(item);
+  protocol.handle('app', async request => {
+    const url = new URL(request.url);
+    const name = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    const vendor = name.startsWith('vendor/');
+    const root = vendor ? vendorDir : __dirname, file = path.join(root, vendor ? name.slice(7) : name);
+    const type = MIME[path.extname(file)];
+    if (url.host !== 'recorder' || !type || !onedrive.isInside(root, file)) return new Response('', { status: 404 });
+    try { return new Response(await fsp.readFile(file), { headers: { 'content-type': type } }); }
+    catch { return new Response('', { status: 404 }); }
+  });
   protocol.handle('recording', request => {
     try {
       const url = new URL(request.url);
@@ -212,8 +332,9 @@ app.whenReady().then(async () => {
       return net.fetch(pathToFileURL(fileOf(item)).href, { method: request.method, headers: request.headers });
     } catch { return new Response('', { status: 404 }); }
   });
-  session.defaultSession.setPermissionCheckHandler((contents, permission) => contents === win?.webContents && ['media', 'display-capture'].includes(permission));
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(contents === win?.webContents && ['media', 'display-capture'].includes(permission)));
+  const allowed = (contents, permission) => (contents === win?.webContents && ['media', 'display-capture'].includes(permission)) || (permission === 'media' && overlays.ownsCamera(contents));
+  session.defaultSession.setPermissionCheckHandler((contents, permission) => allowed(contents, permission));
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(allowed(contents, permission)));
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
     if (request.frame !== win?.webContents.mainFrame || !captureSource) return callback({});
     const source = captureSource; captureSource = undefined;

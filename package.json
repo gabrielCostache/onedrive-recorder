@@ -1,6 +1,6 @@
 {
   "name": "onedrive-recorder",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "private": true,
   "description": "Screen recording saved directly in a locally synced OneDrive folder",
   "author": "OneDrive Recorder contributors",
@@ -11,15 +11,15 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.cjs",
-    "test:desktop": "node test/desktop-smoke.cjs",
+    "test:desktop": "node test/desktop-smoke.cjs && node test/webcam-smoke.cjs",
     "check": "node scripts/check.cjs",
     "pack": "electron-builder --dir",
     "dist": "electron-builder"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "electron": "44.4.4",
-    "electron-builder": "26.15.3",
-    "@playwright/test": "^1.63.0"
+    "electron-builder": "26.15.3"
   },
   "build": {
     "appId": "com.onedrive.recorder.desktop",
@@ -29,7 +29,10 @@
     },
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/@mediapipe/tasks-vision/**/*nosimd*",
+      "!node_modules/@mediapipe/tasks-vision/**/*module_internal*",
+      "!node_modules/@mediapipe/tasks-vision/**/*.map"
     ],
     "mac": {
       "target": [
@@ -38,6 +41,7 @@
       ],
       "category": "public.app-category.productivity",
       "extendInfo": {
+        "NSCameraUsageDescription": "Afișează camera ta în videoclipuri, când o activezi.",
         "NSMicrophoneUsageDescription": "Înregistrează vocea ta în videoclipuri, când activezi microfonul."
       }
     },
@@ -58,5 +62,8 @@
       "category": "AudioVideo",
       "maintainer": "OneDrive Recorder contributors"
     }
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "1.2.3"
   }
 }
