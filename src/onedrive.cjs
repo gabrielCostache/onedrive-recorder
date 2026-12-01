@@ -57,7 +57,7 @@ do {
   if (-not [IO.File]::Exists($env:RECORDER_FILE)) { 'missing'; exit }
   $item = Get-Recording
   if ($item -and ([int]$item.ExtendedProperty('System.FilePlaceholderStatus') -band 8)) { 'synced'; exit }
-  Start-Sleep -Milliseconds 800
+  Start-Sleep -Milliseconds $(if ($clock.Elapsed.TotalSeconds -lt 60) { 800 } else { 5000 })
 } while ($clock.Elapsed.TotalSeconds -lt ${Number(seconds)})
 'pending'`, file, (seconds + 20) * 1000);
   return output === 'synced';

@@ -1,11 +1,19 @@
 // Draws the webcam with the chosen shape and background. Segmentation runs on this PC; no frame leaves it.
 // Shared by the floating bubble and by the recorder (window and camera-only recordings).
+const MASK = 256; // the model's own resolution; larger input only makes a larger mask to process
 let segmenterPromise;
 function loadSegmenter() {
-  segmenterPromise ||= import('./vendor/vision_bundle.mjs').then(({ ImageSegmenter }) => ImageSegmenter.createFromOptions(
-    { wasmLoaderPath: new URL('vendor/wasm/vision_wasm_internal.js', location.href).href, wasmBinaryPath: new URL('vendor/wasm/vision_wasm_internal.wasm', location.href).href },
-    { baseOptions: { modelAssetPath: new URL('models/selfie_segmenter.tflite', location.href).href, delegate: 'CPU' },
-      runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false }));
+  segmenterPromise ||= import('./vendor/vision_bundle.mjs').then(({ ImageSegmenter }) => {
+    const url = name => new URL(name, location.href).href;
+    const create = async delegate => {
+      const segmenter = await ImageSegmenter.createFromOptions(
+        { wasmLoaderPath: url('vendor/wasm/vision_wasm_internal.js'), wasmBinaryPath: url('vendor/wasm/vision_wasm_internal.wasm') },
+        { baseOptions: { modelAssetPath: url('models/selfie_segmenter.tflite'), delegate }, runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false });
+      segmenter.segmentForVideo(new ImageData(MASK, MASK), performance.now(), result => result.confidenceMasks[0].getAsFloat32Array()); // fail here, not mid-recording
+      return segmenter;
+    };
+    return create('GPU').catch(() => create('CPU'));
+  });
   segmenterPromise.catch(() => { segmenterPromise = undefined; });
   return segmenterPromise;
 }
@@ -14,6 +22,7 @@ class CameraView {
     this.onError = onError;
     this.video = document.createElement('video'); this.video.muted = true; this.video.srcObject = stream;
     this.person = document.createElement('canvas'); this.mask = document.createElement('canvas');
+    this.small = document.createElement('canvas'); this.small.width = this.small.height = MASK;
     this.style = { shape: 'circle', background: 'normal' };
   }
   play() { return this.video.play(); }
@@ -26,7 +35,8 @@ class CameraView {
   updateMask() {
     if (this.lastTime === this.video.currentTime) return;
     this.lastTime = this.video.currentTime;
-    this.segmenter.segmentForVideo(this.video, performance.now(), result => {
+    this.small.getContext('2d').drawImage(this.video, 0, 0, MASK, MASK);
+    this.segmenter.segmentForVideo(this.small, performance.now(), result => {
       const source = result.confidenceMasks?.[0];
       if (!source) return;
       const { width, height } = source, values = source.getAsFloat32Array();

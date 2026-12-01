@@ -40,7 +40,7 @@ Build pentru un singur executabil Windows portabil:
 npm run dist -- --win --x64 --publish never
 ```
 
-Rezultatul este `dist/OneDrive-Recorder-0.4.1-portable.exe`. Nu este semnat, deci SmartScreen avertizează la prima pornire.
+Rezultatul este `dist/OneDrive-Recorder-0.4.2-portable.exe`. Nu este semnat, deci SmartScreen avertizează la prima pornire.
 
 Build-uri opționale pentru celelalte platforme:
 

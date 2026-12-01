@@ -36,8 +36,10 @@ const os = require('node:os');
     await expect.poll(async () => (await bounds()).height).toBeGreaterThan(size.height);
     await page.locator('#camera-background').selectOption('removed');
     if (face) {
+      // Everything is hidden while the model loads, so the empty corner must come first and the person after it.
+      await expect.poll(() => alpha(bubble, .03, .1), { timeout: 25000 }).toBeLessThan(20);
       await expect.poll(() => alpha(bubble, .5, .7), { timeout: 25000 }).toBeGreaterThan(200);
-      await expect.poll(() => alpha(bubble, .03, .1)).toBeLessThan(20);
+      if (await alpha(bubble, .03, .1) > 20) throw new Error('Background is visible');
     } else await expect.poll(() => bubble.evaluate(async () => Boolean(await loadSegmenter())), { timeout: 25000 }).toBe(true);
     if (process.env.RECORDER_TEST_SHOTS) { require('node:fs').writeFileSync(path.join(process.env.RECORDER_TEST_SHOTS, 'bubble.png'), Buffer.from((await bubble.evaluate(() => document.getElementById('camera').toDataURL())).split(',')[1], 'base64')); await page.screenshot({ path: path.join(process.env.RECORDER_TEST_SHOTS, 'studio.png'), fullPage: true }); }
     await page.locator('#camera-background').selectOption('blur');
