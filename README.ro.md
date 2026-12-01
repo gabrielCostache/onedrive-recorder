@@ -1,16 +1,18 @@
-# OneDrive Recorder · 0.3
+# OneDrive Recorder · 0.4
 
-Aplicație desktop pentru capturarea ecranului și a microfonului, cu salvare directă într-un folder local sincronizat de OneDrive. Recorder nu cere cont Microsoft în aplicație, Client ID, client secret sau integrare Microsoft Graph.
+**[Descarcă exe-ul pentru Windows](https://github.com/gabrielCostache/onedrive-recorder/releases/latest)**: portabil, fără instalare.
+
+Aplicație desktop pentru capturarea ecranului, a camerei și a microfonului, cu salvare în OneDrive. Camera plutitoare poate fi cerc, pătrat sau liberă, redimensionabilă, cu fundal normal, blur sau eliminat (procesare locală). Nu cere cont Microsoft în aplicație, Client ID sau Microsoft Graph.
 
 ## Cum funcționează
 
 1. Instalează și configurează aplicația OneDrive oficială pe calculator. Autentificarea se face în OneDrive, în afara Recorder.
-2. La prima pornire, alege folderul OneDrive sincronizat. Recorder verifică dacă folderul există și poate scrie și șterge un fișier temporar.
-3. Selectează un ecran sau o fereastră, scrie un titlu și pornește înregistrarea.
+2. La prima pornire pe Windows, aplicația găsește OneDrive-ul personal și creează folderul `OneDrive Recorder`. Altfel, alege folderul sincronizat.
+3. Alege ecran + cameră, doar ecran sau doar cameră și pornește. La ecran întreg ai halou (`Alt+Shift+1`), reflector (`2`), zonă (`3`), marker (`4`) și curățare (`0`).
 4. La oprire, fișierul WebM este finalizat și salvat direct în folderul selectat. Numele este curățat pentru Windows/macOS/Linux și include o parte unică pentru a evita suprascrierile.
-5. Pentru share, apasă **Partajează în OneDrive**. Recorder selectează fișierul în Explorer/Finder; folosește comanda **Share / Partajare** oferită de OneDrive ca să alegi audiența și să copiezi linkul.
+5. **Copiază link** așteaptă încărcarea și folosește comanda Copy Link a clientului OneDrive. De regulă, oricine are linkul poate vedea clipul. Pe macOS/Linux se selectează fișierul.
 
-OneDrive gestionează sincronizarea și crearea linkului. Recorder poate confirma salvarea locală, dar nu poate confirma când fișierul a ajuns în cloud și nu poate crea automat un link de share fără o integrare Microsoft autorizată.
+Starea încărcării și linkul vin de la clientul OneDrive pentru Windows, cu meniul în engleză sau română.
 
 ## Păstrarea configurării
 
@@ -38,7 +40,7 @@ Build pentru un singur executabil Windows portabil:
 npm run dist -- --win --x64 --publish never
 ```
 
-Rezultatul este `dist/OneDrive-Recorder-0.3.0-portable.exe`. Nu necesită instalare separată; setările și istoricul sunt persistente în profilul Windows de mai sus.
+Rezultatul este `dist/OneDrive-Recorder-0.4.0-portable.exe`. Nu este semnat, deci SmartScreen avertizează la prima pornire.
 
 Build-uri opționale pentru celelalte platforme:
 
@@ -51,15 +53,15 @@ Folosește runner-ele native pentru fiecare sistem de operare. Semnarea Windows 
 
 ## Fișiere și recuperare
 
-Înregistrările noi se salvează în folderul OneDrive ales, nu într-o copie ascunsă în directorul aplicației. Biblioteca Recorder ține metadatele în profilul local al aplicației. Dacă schimbi folderul, fișierele vechi rămân în locul în care au fost înregistrate.
+Înregistrările se scriu în profilul aplicației și se mută în folderul OneDrive după finalizare, ca să nu se încarce fișiere incomplete.
 
 Dacă folderul dispare, devine read-only sau discul rămâne fără spațiu, Recorder afișează o eroare și păstrează fișierul parțial când sistemul permite. O înregistrare întreruptă poate să nu fie redabilă.
 
-Recorder nu detectează starea reală de sincronizare. Folderul ales trebuie să fie cel sincronizat de clientul OneDrive; alegerea unui folder obișnuit permite înregistrarea locală, dar nu îl va încărca în cloud. Pe Linux este necesar un client de sincronizare compatibil instalat separat.
+Folderul ales trebuie să fie sincronizat de OneDrive; un folder obișnuit păstrează clipurile doar local. Pe Linux este necesar un client de sincronizare separat.
 
 ## Limite curente
 
-- Formatul de înregistrare este WebM; compatibilitatea playerului OneDrive poate varia. Dacă OneDrive nu redă fișierul, descarcă-l sau convertește-l separat.
-- Share-ul se finalizează în interfața OneDrive. Recorder nu controlează audiența, permisiunile sau copierea linkului.
+- Formatul este WebM. Playerul web OneDrive îl redă.
+- Highlight-ul funcționează la ecran întreg, nu la o singură fereastră. Decuparea poate lăsa urme pe fundaluri aglomerate.
 - Captura reală a ecranului și microfonului, clipurile lungi și permisiunile sistemului trebuie validate pe fiecare platformă înainte de distribuirea largă.
-- Nu sunt incluse camera în bulină, sunetul sistemului, editarea clipurilor, transcrierea sau auto-update.
+- Nu sunt incluse sunetul sistemului, editarea clipurilor, transcrierea sau auto-update.

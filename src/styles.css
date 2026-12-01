@@ -53,3 +53,11 @@
 /* Animated gray brindle French bulldog camera mark. */
 .brand-mark.mascot{display:block;width:52px;height:52px;object-fit:contain;padding:0;background:transparent;border-radius:0;flex:0 0 auto}
 .welcome-brand .brand-mark.mascot{width:44px;height:44px;padding:0;border-radius:0}
+
+.modes{display:flex;gap:3px;background:#eff3e9;border-radius:8px;padding:3px}
+.modes button{border:0;background:none;border-radius:6px;padding:7px 11px;font-size:11px;color:#5d6b54}
+.modes button[aria-checked=true]{background:#fff;color:#284e3a;font-weight:600;box-shadow:0 1px 3px #303d2920}
+#camera-field{margin-top:16px}#camera-field label{display:block;font-size:8px;letter-spacing:1.1px;font-weight:650;color:#838e7c;margin-bottom:9px}
+#auto-link-row{padding:18px 0 0}
+.row-actions .link{background:#365b40;color:#fff;border-color:#365b40}
+.camera-style{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}

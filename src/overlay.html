@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'">
+  <title>Recorder</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div id="bubble" hidden><canvas id="camera"></canvas>
+    <div class="bubble-tools"><button id="shape" title="Formă: cerc, pătrat, liber">◯</button><button id="background" title="Fundal: normal, blur, eliminat">◐</button><button id="close" title="Închide camera">×</button></div>
+    <div id="resize" title="Trage pentru a redimensiona"></div></div>
+  <div id="controls" hidden>
+    <button id="stop" class="stop" aria-label="Oprește și salvează" title="Oprește și salvează"><i></i></button><span id="timer">00:00</span>
+    <button id="pause">Pauză</button><button id="restart">Reia</button><button id="discard">Șterge</button>
+    <div id="tools"><span class="divider"></span>
+      <button data-tool="halo" title="Halou pe cursor (Alt+Shift+1)">Halou</button><button data-tool="spot" title="Reflector pe cursor (Alt+Shift+2)">Reflector</button>
+      <button data-tool="box" title="Evidențiază o zonă: trage un dreptunghi (Alt+Shift+3)">Zonă</button><button data-tool="pen" title="Marker (Alt+Shift+4)">Marker</button>
+      <button id="clear" title="Șterge marcajele și oprește efectul (Alt+Shift+0)">Curăță</button></div></div>
+  <div id="countdown" hidden><span>3</span></div>
+  <canvas id="highlight" hidden></canvas>
+  <script src="camera.js"></script>
+  <script src="overlay.js"></script>
+</body>
+</html>
