@@ -1,11 +1,12 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, dialog, protocol, net, powerSaveBlocker, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, dialog, protocol, powerSaveBlocker, clipboard } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { Readable } = require('node:stream');
 const { randomUUID } = require('node:crypto');
 const { recordingFileName, rebaseRecordings, verifyWritableFolder } = require('./local-storage.cjs');
 const onedrive = require('./onedrive.cjs');
+const { makeSeekable, parseRange } = require('./webm-seekable.cjs');
 const { createOverlays } = require('./overlays.cjs');
 
 const legacyUserDataDir = app.getPath('userData');
@@ -37,7 +38,7 @@ function publicState() {
   return { ready: Boolean(destinationPath), destinationPath, notice: startupNotice, autoLink: Boolean(config.autoLink), personalFolder: Boolean(onedrive.detectPersonalFolder()),
     recordings: library.map(item => ({ id: item.id, title: item.title, createdAt: item.createdAt,
       status: item.status, duration: item.duration, bytes: item.bytes, fileName: item.fileName,
-      synced: Boolean(item.synced), linkable: Boolean(item.fileName) && item.status === 'ready' && onedrive.isManaged(fileOf(item)),
+      synced: Boolean(item.synced), seekable: Boolean(item.seekable), linkable: Boolean(item.fileName) && item.status === 'ready' && onedrive.isManaged(fileOf(item)),
       legacy: !item.fileName })) };
 }
 function requireReady() {
@@ -82,7 +83,23 @@ async function usePersonalOneDrive() {
 // Recordings are written outside OneDrive and moved in complete, so half-written files are never uploaded.
 const stagingDir = () => path.join(dataDir, 'staging');
 const isStaged = item => Boolean(item.fileName) && path.dirname(item.path) === stagingDir();
+async function index(item) {
+  if (item.seekable) return;
+  const temporary = path.join(stagingDir(), item.id + '.seek');
+  await fsp.rm(temporary, { force: true });
+  // false means the file already carries an index
+  if (await makeSeekable(item.path, temporary)) {
+    if (isStaged(item)) await fsp.rename(temporary, item.path);
+    else { // overwrite in place so OneDrive keeps the same item and existing links; the repaired copy stays if this fails
+      await fsp.copyFile(temporary, item.path);
+      await fsp.rm(temporary, { force: true });
+    }
+    item.bytes = (await fsp.stat(item.path)).size;
+  }
+  item.seekable = true;
+}
 async function deliver(item) {
+  try { await index(item); } catch {} // an unindexed video is still worth delivering
   const target = path.join(destinationPath, item.fileName);
   if (fs.existsSync(target)) throw new Error('Există deja un fișier cu acest nume în folderul ales.');
   try { await fsp.rename(item.path, target); }
@@ -129,6 +146,15 @@ handle('use-onedrive', async () => {
   return publicState();
 });
 handle('set-auto-link', value => { config.autoLink = Boolean(value); saveJSON('config.json', config); });
+handle('repair', async id => {
+  const item = record(id);
+  if (active || starting) throw new Error('Oprește înregistrarea înainte de reparare.');
+  if (!fs.existsSync(fileOf(item))) throw new Error('Fișierul nu mai există în folderul OneDrive ales.');
+  fs.mkdirSync(stagingDir(), { recursive: true });
+  await index(item);
+  saveLibrary();
+  return publicState();
+});
 handle('copy-link', id => shareLink(record(id)));
 handle('camera-style', value => overlays.setStyle(value));
 handle('bubble', (visible, deviceId, style) => { if (visible) overlays.showBubble(String(deviceId || ''), style); else overlays.closeBubble(); });
@@ -329,7 +355,13 @@ app.whenReady().then(async () => {
       const url = new URL(request.url);
       if (url.host !== 'local' || !['GET', 'HEAD'].includes(request.method)) return new Response('', { status: 403 });
       const item = record(url.pathname.slice(1));
-      return net.fetch(pathToFileURL(fileOf(item)).href, { method: request.method, headers: request.headers });
+      const size = fs.statSync(fileOf(item)).size, range = parseRange(request.headers.get('range'), size);
+      if (range === false) return new Response('', { status: 416, headers: { 'content-range': 'bytes */' + size } });
+      const { start, end } = range || { start: 0, end: size - 1 };
+      const headers = { 'content-type': 'video/webm', 'accept-ranges': 'bytes', 'content-length': String(end - start + 1) };
+      if (range) headers['content-range'] = `bytes ${start}-${end}/${size}`;
+      const body = request.method === 'HEAD' || !size ? null : Readable.toWeb(fs.createReadStream(fileOf(item), { start, end }));
+      return new Response(body, { status: range ? 206 : 200, headers });
     } catch { return new Response('', { status: 404 }); }
   });
   const allowed = (contents, permission) => (contents === win?.webContents && ['media', 'display-capture'].includes(permission)) || (permission === 'media' && overlays.ownsCamera(contents));

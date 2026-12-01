@@ -83,6 +83,17 @@ const os = require('node:os');
     await expect(page.locator('.record-info p')).toContainText('În OneDrive');
     await expect.poll(() => page.evaluate(() => busyRecording)).toBe(false);
     if ((await readdir(folder)).length !== 1 || (await readdir(staging)).length) throw new Error('Restart left files behind');
+    await page.locator('.video-icon').click();
+    const seek = await page.evaluate(async () => {
+      const v = $('preview'); if (v.readyState < 2) await new Promise(done => v.oncanplay = done);
+      v.muted = true; const go = t => new Promise(done => { v.onseeked = done; v.currentTime = t; });
+      await go(1.5); const forward = v.currentTime; await go(.3); return { duration: v.duration, forward, back: v.currentTime };
+    });
+    if (!(seek.duration > 1.5 && seek.duration < 10) || Math.abs(seek.forward - 1.5) > .1 || Math.abs(seek.back - .3) > .1) throw new Error('Cannot seek: ' + JSON.stringify(seek));
+    await page.evaluate(() => { const v = $('preview'); v.pause(); v.currentTime = 0; });
+    await page.locator('[data-skip="10"]').click();
+    await expect.poll(() => page.evaluate(() => $('preview').currentTime)).toBeGreaterThan(1);
+    await page.locator('[data-close=preview-dialog]').click();
     await page.getByRole('button', { name: 'Copiază link' }).click();
     await expect(page.locator('#status')).toContainText('Link copiat');
     if (!(await app.evaluate(() => global.recorderFixture.linkedFile)).startsWith(folder)) throw new Error('Wrong file linked');

@@ -61,3 +61,4 @@
 #auto-link-row{padding:18px 0 0}
 .row-actions .link{background:#365b40;color:#fff;border-color:#365b40}
 .camera-style{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.player-tools{display:flex;gap:8px;justify-content:center;margin-top:12px}.player-tools select{width:90px}
