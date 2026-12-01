@@ -71,7 +71,7 @@ async function setDestination(folder) {
   config.destinationPath = selected;
   saveJSON('config.json', config);
   startupNotice = '';
-  await deliverStaged();
+  deliverStaged();
 }
 async function usePersonalOneDrive() {
   const root = onedrive.detectPersonalFolder();
@@ -83,20 +83,34 @@ async function usePersonalOneDrive() {
 // Recordings are written outside OneDrive and moved in complete, so half-written files are never uploaded.
 const stagingDir = () => path.join(dataDir, 'staging');
 const isStaged = item => Boolean(item.fileName) && path.dirname(item.path) === stagingDir();
-async function index(item) {
-  if (item.seekable) return;
-  const temporary = path.join(stagingDir(), item.id + '.seek');
-  await fsp.rm(temporary, { force: true });
-  // false means the file already carries an index
-  if (await makeSeekable(item.path, temporary)) {
-    if (isStaged(item)) await fsp.rename(temporary, item.path);
-    else { // overwrite in place so OneDrive keeps the same item and existing links; the repaired copy stays if this fails
-      await fsp.copyFile(temporary, item.path);
-      await fsp.rm(temporary, { force: true });
-    }
-    item.bytes = (await fsp.stat(item.path)).size;
-  }
+// Overwrites in place so OneDrive keeps the same item and existing links. The complete repaired copy is
+// removed only afterwards; if the PC stops midway, the next start finishes the job.
+const repairedFile = item => path.join(stagingDir(), item.id + '.repaired');
+async function applyRepaired(item) {
+  const repaired = repairedFile(item);
+  await fsp.copyFile(repaired, item.path);
+  if ((await fsp.stat(item.path)).size !== (await fsp.stat(repaired)).size) throw new Error('Copierea clipului reparat nu s-a încheiat. Reîncearcă.');
+  item.bytes = (await fsp.stat(item.path)).size;
   item.seekable = true;
+  saveLibrary();
+  await fsp.rm(repaired, { force: true });
+}
+let working = 0;
+const indexing = new Set();
+async function index(item) {
+  if (item.seekable || indexing.has(item.id)) return;
+  indexing.add(item.id); working++;
+  try {
+    if (fs.existsSync(repairedFile(item))) return await applyRepaired(item);
+    const temporary = path.join(stagingDir(), item.id + '.seek');
+    await fsp.rm(temporary, { force: true });
+    // false means the file already carries an index
+    if (await makeSeekable(item.path, temporary)) {
+      if (isStaged(item)) { await fsp.rename(temporary, item.path); item.bytes = (await fsp.stat(item.path)).size; }
+      else { await fsp.rename(temporary, repairedFile(item)); await applyRepaired(item); }
+    }
+    item.seekable = true;
+  } finally { indexing.delete(item.id); working--; }
 }
 async function deliver(item) {
   try { await index(item); } catch {} // an unindexed video is still worth delivering
@@ -113,30 +127,42 @@ async function deliver(item) {
   item.path = target;
 }
 async function deliverStaged() {
-  for (const item of library) {
-    if (!isStaged(item) || active?.item === item || !fs.existsSync(item.path)) continue;
-    try { await deliver(item); saveLibrary(); trackSync(item); } catch {}
+  for (const item of [...library]) {
+    if (active?.item === item || indexing.has(item.id)) continue;
+    try {
+      if (fs.existsSync(repairedFile(item)) && !isStaged(item) && fs.existsSync(item.path)) await index(item);
+      if (!isStaged(item) || !fs.existsSync(item.path)) continue;
+      await deliver(item); saveLibrary(); trackSync(item);
+    } catch {}
   }
-}
-async function trackSync(item) {
-  if (item.synced || isStaged(item) || !onedrive.isManaged(fileOf(item))) return;
-  try { item.synced = await onedrive.waitUntilSynced(fileOf(item), 3600); } catch {}
-  if (!item.synced || !library.includes(item)) return;
-  try { saveLibrary(); } catch {}
   send('state-changed', publicState());
+}
+// Long videos on slow connections upload for hours, so the wait ends only when OneDrive finishes or the file is gone.
+const syncing = new Map();
+function waitSynced(item) {
+  if (!syncing.has(item.id)) syncing.set(item.id, onedrive.waitUntilSynced(fileOf(item), 86400).then(synced => {
+    if (synced && library.includes(item)) { item.synced = true; saveLibrary(); send('state-changed', publicState()); }
+    return synced;
+  }).finally(() => syncing.delete(item.id)));
+  return syncing.get(item.id);
+}
+function trackSync(item) {
+  if (!item.synced && !isStaged(item) && onedrive.isManaged(fileOf(item))) waitSynced(item).catch(() => {});
 }
 async function shareLink(item) {
   if (isStaged(item) || !onedrive.isManaged(fileOf(item))) throw new Error('Linkul direct este disponibil pentru clipurile aflate în folderul OneDrive.');
   if (!fs.existsSync(fileOf(item))) throw new Error('Fișierul nu mai există în folderul OneDrive ales.');
+  if (!item.synced && !await waitSynced(item)) throw new Error('OneDrive nu a terminat de încărcat clipul. Verifică dacă sincronizarea rulează și reîncearcă.');
   if (linking) throw new Error('Se creează deja un link. Așteaptă câteva secunde.');
   linking = true;
-  try {
-    if (!item.synced) {
-      if (!await onedrive.waitUntilSynced(fileOf(item), 1800)) throw new Error('OneDrive nu a terminat de încărcat clipul. Verifică dacă sincronizarea rulează și reîncearcă.');
-      item.synced = true; saveLibrary(); send('state-changed', publicState());
-    }
-    return await onedrive.copyLink(fileOf(item), clipboard);
-  } finally { linking = false; }
+  try { return await onedrive.copyLink(fileOf(item), clipboard); } finally { linking = false; }
+}
+const RESERVE = 300 * 1024 * 1024;
+const freeSpace = folder => { const disk = fs.statfsSync(folder); return disk.bavail * disk.bsize; };
+// A recording on another drive than OneDrive has to fit there as well.
+function spaceLow(bytes) {
+  const sameDrive = fs.statSync(stagingDir()).dev === fs.statSync(destinationPath).dev;
+  return freeSpace(stagingDir()) < RESERVE || (!sameDrive && freeSpace(destinationPath) < bytes + RESERVE);
 }
 
 handle('state', () => publicState());
@@ -151,6 +177,7 @@ handle('repair', async id => {
   if (active || starting) throw new Error('Oprește înregistrarea înainte de reparare.');
   if (!fs.existsSync(fileOf(item))) throw new Error('Fișierul nu mai există în folderul OneDrive ales.');
   fs.mkdirSync(stagingDir(), { recursive: true });
+  if (indexing.has(item.id)) throw new Error('Clipul este deja în curs de reparare.');
   await index(item);
   saveLibrary();
   return publicState();
@@ -190,10 +217,7 @@ handle('record-start', async title => {
   requireReady();
   if (active || starting) throw new Error('Există deja o înregistrare activă.');
   fs.mkdirSync(stagingDir(), { recursive: true });
-  for (const folder of [destinationPath, stagingDir()]) {
-    const disk = fs.statfsSync(folder);
-    if (disk.bavail * disk.bsize < 100 * 1024 * 1024) throw new Error('Spațiu insuficient pe disc. Eliberează cel puțin 100 MB.');
-  }
+  if (spaceLow(RESERVE)) throw new Error('Spațiu insuficient pe disc. O oră de filmare ocupă până la 2 GB, plus încă pe atât, temporar, la finalizare.');
   starting = true;
   const id = randomUUID();
   const createdAt = new Date().toISOString();
@@ -225,6 +249,12 @@ handle('record-chunk', (id, bytes) => {
       offset += bytesWritten;
     }
     current.item.bytes += bytes.length;
+    if (!current.lowSpace && Date.now() - (current.checked || 0) > 10000) {
+      current.checked = Date.now();
+      let low = false;
+      try { low = spaceLow(current.item.bytes); } catch {}
+      if (low) { current.lowSpace = true; send('low-space'); } // stop while there is room to save properly
+    }
   });
   return current.queue.catch(error => { current.failure = error; throw error; });
 });
@@ -300,6 +330,11 @@ function createWindow() {
     }
   });
   win.on('close', event => {
+    if (working && !active && !starting) {
+      event.preventDefault();
+      dialog.showMessageBoxSync(win, { type: 'info', message: 'Se finalizează un clip.', detail: 'Așteaptă câteva secunde, apoi închide aplicația.' });
+      return;
+    }
     if (active || starting) {
       event.preventDefault();
       dialog.showMessageBoxSync(win, { type: 'info', message: 'Înregistrarea este în curs.', detail: 'Oprește înregistrarea înainte de a închide aplicația.' });
@@ -337,7 +372,6 @@ app.whenReady().then(async () => {
   if (!config.destinationPath && onedrive.detectPersonalFolder()) {
     try { await usePersonalOneDrive(); } catch {} // onboarding lets the user choose instead
   }
-  if (destinationPath) await deliverStaged();
   // Refreshes recent badges without starting one helper process per old recording.
   for (const item of library.filter(row => row.status === 'ready' && !row.synced).slice(0, 5)) trackSync(item);
   protocol.handle('app', async request => {
@@ -373,6 +407,7 @@ app.whenReady().then(async () => {
     callback({ video: source });
   });
   createWindow();
+  if (destinationPath) deliverStaged(); // a long interrupted video must not delay the window
   const { globalShortcut } = require('electron');
   globalShortcut.register('CommandOrControl+Shift+X', () => send('stop-recording'));
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

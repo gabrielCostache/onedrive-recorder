@@ -69,7 +69,7 @@ function render() {
   for (const id of ['settings-open', 'connect', 'use-onedrive', 'choose-folder', 'setup-open-folder']) if ($(id)) $(id).disabled = busyRecording;
 }
 async function copyLink(id) {
-  message('Se creează linkul în OneDrive…'); clearTimeout(message.timeout);
+  message('Se așteaptă încărcarea și se creează linkul în OneDrive…'); clearTimeout(message.timeout);
   await api.copyLink(id); message('Link copiat. Verifică în OneDrive cine are acces dacă clipul este sensibil.');
 }
 function setMode(next) {
@@ -154,6 +154,8 @@ async function finish() {
       if (outcome === 'restart') return await begin();
       await idle(); return message('Înregistrarea a fost ștearsă.');
     }
+    await api.controls(false).catch(() => {});
+    message('Se finalizează clipul… La o oră de filmare poate dura până la un minut.'); clearTimeout(message.timeout);
     await api.finish(finishedId, seconds, Boolean(writeError));
     state = await api.state(); // sync may already have completed while finish was replying
     if (writeError) throw writeError;
@@ -275,6 +277,7 @@ api.onBubbleClosed(error => {
 });
 api.onCameraStyle(adoptStyle);
 api.onCameraWarning(text => message(text, true));
+api.onLowSpace(() => { message('Spațiul pe disc este aproape plin. Înregistrarea a fost oprită și salvată.', true); stop(); });
 api.onControl(action => {
   if (action === 'pause') return $('pause').onclick();
   if (action !== 'stop') afterStop = action;
