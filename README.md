@@ -18,7 +18,15 @@ Screen recorders are a strange product: you record locally, they host the file, 
 
 While recording a screen, highlight what matters: cursor halo (`Alt+Shift+1`), spotlight (`2`), framed area (`3`), marker (`4`), clear (`0`).
 
-**[Download the Windows exe](https://github.com/gabrielCostache/onedrive-recorder/releases/latest)**: portable, nothing to install.
+**[Download](https://github.com/gabrielCostache/onedrive-recorder/releases/latest)**: the Windows `.exe` or the macOS `-mac.zip`, both portable, nothing to install.
+
+### On a Mac
+
+1. Download `OneDrive-Recorder-…-mac.zip` and open it: you get **OneDrive Recorder.app** (Apple Silicon and Intel). Move it to Applications, or anywhere.
+2. The first time, macOS blocks it because the app is not notarised by Apple. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**, then confirm.
+3. Allow **Screen & System Audio Recording**, then quit and reopen the app. Camera and microphone are asked for when you first use them.
+
+With the OneDrive app for Mac signed in to a personal account, the app finds `~/Library/CloudStorage/OneDrive-Personal` and records into an `OneDrive Recorder` folder there. To share, right-click the file in Finder and use OneDrive's **Share**; one-click links are Windows-only for now. After an update macOS may ask for the permissions again.
 
 That one design decision — ride the official client instead of integrating with it — is why this can be free. No account system, no storage bill, no server to keep alive: nothing to charge for, and nothing to shut down later.
 
@@ -40,7 +48,7 @@ Portable Windows build (no installer needed):
 npm run dist -- --win --x64 --publish never
 ```
 
-macOS and Linux builds work via `npm run dist -- --mac` / `--linux --x64` on their native runners. Windows signing and macOS notarisation are not configured.
+macOS and Linux builds work via `npm run dist -- --mac` / `--linux --x64` on their native runners. The macOS build is a universal, ad-hoc signed app; CI checks the signature on the downloaded zip and starts the packaged app. Windows signing and macOS notarisation are not configured.
 
 ## Honest limits
 
@@ -50,6 +58,7 @@ macOS and Linux builds work via `npm run dist -- --mac` / `--linux --x64` on the
 - Background removal runs locally (MediaPipe, Apache-2.0). Busy backgrounds can leave traces; check the preview before recording anything sensitive.
 - The exe is unsigned, so Windows SmartScreen warns on first launch.
 - Pick the folder the OneDrive client actually syncs — any plain folder records fine but uploads nothing. Linux needs a third-party sync client.
+- The macOS build has only been tested on GitHub's macOS machines, not yet on a Mac in daily use. On macOS 15 and later the control bar may show up in recordings.
 - No system audio, editing, transcription or auto-update. It records your screen into your own storage; that is the product.
 
 Settings and library live in `%APPDATA%\OneDrive Recorder` and survive moving the executable. If you move the video folder, re-pick it; recordings reconnect by their unique filenames.

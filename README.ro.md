@@ -1,6 +1,16 @@
 # OneDrive Recorder · 0.4
 
-**[Descarcă exe-ul pentru Windows](https://github.com/gabrielCostache/onedrive-recorder/releases/latest)**: portabil, fără instalare.
+**[Descarcă](https://github.com/gabrielCostache/onedrive-recorder/releases/latest)** `.exe`-ul pentru Windows sau `-mac.zip`-ul pentru macOS, ambele portabile, fără instalare.
+
+### Pe Mac
+
+1. Descarcă `OneDrive-Recorder-…-mac.zip` și deschide-l: apare **OneDrive Recorder.app** (Apple Silicon și Intel). Mută-l în Applications sau oriunde.
+2. Prima dată macOS îl blochează, pentru că aplicația nu e notarizată de Apple. Deschide **System Settings → Privacy & Security**, derulează în jos și apasă **Open Anyway**, apoi confirmă.
+3. Permite **Screen & System Audio Recording**, apoi închide și redeschide aplicația. Camera și microfonul sunt cerute la prima folosire.
+
+Cu aplicația OneDrive pentru Mac autentificată pe un cont personal, Recorder găsește `~/Library/CloudStorage/OneDrive-Personal` și salvează într-un folder `OneDrive Recorder`. Pentru link: click dreapta pe fișier în Finder → **Share** din OneDrive. Linkul dintr-un click e deocamdată doar pe Windows. După o actualizare, macOS poate cere din nou permisiunile.
+
+Versiunea pentru Mac a fost testată doar pe mașinile macOS ale GitHub, nu încă pe un Mac folosit zilnic. Pe macOS 15 și mai nou, bara de control poate apărea în înregistrare.
 
 Aplicație desktop pentru capturarea ecranului, a camerei și a microfonului, cu salvare în OneDrive. Camera plutitoare poate fi cerc, pătrat sau liberă, redimensionabilă, cu fundal normal, blur sau eliminat (procesare locală). Nu cere cont Microsoft în aplicație, Client ID sau Microsoft Graph.
 
@@ -40,7 +50,7 @@ Build pentru un singur executabil Windows portabil:
 npm run dist -- --win --x64 --publish never
 ```
 
-Rezultatul este `dist/OneDrive-Recorder-0.4.2-portable.exe`. Nu este semnat, deci SmartScreen avertizează la prima pornire.
+Rezultatul este `dist/OneDrive-Recorder-0.4.3-portable.exe`. Nu este semnat, deci SmartScreen avertizează la prima pornire.
 
 Build-uri opționale pentru celelalte platforme:
 
