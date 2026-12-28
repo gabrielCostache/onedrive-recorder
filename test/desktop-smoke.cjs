@@ -3,6 +3,7 @@ const { _electron: electron, expect } = require('@playwright/test');
 const { mkdtemp, readFile, readdir, rm, mkdir, stat } = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
+setTimeout(() => { console.error('TIMEOUT: desktop smoke test hung'); process.exit(1); }, 4 * 60 * 1000).unref();
 (async () => {
   const root = path.resolve(__dirname, '..');
   const profile = await mkdtemp(path.join(os.tmpdir(), 'recorder-desktop-'));

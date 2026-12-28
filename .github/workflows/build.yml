@@ -24,6 +24,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run test:desktop
+        timeout-minutes: 15
         if: runner.os == 'Windows' || runner.os == 'macOS'
       - run: npm run dist -- --publish never
         env:

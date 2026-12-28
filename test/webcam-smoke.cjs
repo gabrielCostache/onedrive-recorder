@@ -3,6 +3,9 @@ const { _electron: electron, expect } = require('@playwright/test');
 const { mkdtemp, readdir, rm, mkdir } = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
+let step = 'launch';
+const mark = name => { step = name; };
+setTimeout(() => { console.error('TIMEOUT: webcam smoke test hung during: ' + step); process.exit(1); }, 6 * 60 * 1000).unref();
 (async () => {
   const root = path.resolve(__dirname, '..'), face = process.env.RECORDER_TEST_FACE;
   const profile = await mkdtemp(path.join(os.tmpdir(), 'recorder-webcam-')), personal = path.join(profile, 'OneDrive');
@@ -18,6 +21,7 @@ const os = require('node:os');
     page.on('pageerror', error => console.error('page error', error));
     await expect(page.locator('#workspace')).toBeVisible(); // personal OneDrive adopted without setup
     await expect(page.locator('#workspace-destination')).toContainText(folder);
+    mark('bubble');
     await page.locator('[data-mode=both]').click();
     await page.evaluate(() => { adoptStyle({ shape: 'square', background: 'normal' }); return api.cameraStyle(cameraStyle); }); // while still loading
     const bubble = await overlay('bubble');
@@ -46,6 +50,7 @@ const os = require('node:os');
     await expect.poll(() => alpha(bubble, .03, .1), { timeout: 15000 }).toBeGreaterThan(200);
     await page.locator('#camera-background').selectOption('normal');
 
+    mark('window recording');
     // Window source: bubble is composited. The synthetic screen is pure blue, so any other color is the camera.
     await page.locator('#microphone').uncheck();
     await page.evaluate(() => {
@@ -60,7 +65,8 @@ const os = require('node:os');
     await expect(controls.locator('#tools')).toBeHidden(); // highlights cannot reach a window capture
     await expect(page.locator('#timer')).toHaveText('00:02', { timeout: 15000 });
     const pixels = await page.evaluate(async () => {
-      const v = document.createElement('video'); v.muted = true; v.srcObject = new MediaStream([recordTracks[0]]); await v.play();
+      const v = document.createElement('video'); v.muted = true; v.srcObject = new MediaStream([recordTracks[0]]);
+      await Promise.race([v.play(), new Promise((_, fail) => setTimeout(() => fail(new Error('composited video did not play')), 10000))]);
       const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const x = c.getContext('2d'); x.drawImage(v, 0, 0);
       const h = bubbleState.size * c.height, w = h * bubbleState.aspect;
       return [[bubbleState.x * (c.width - w) + w / 2, bubbleState.y * (c.height - h) + h / 2], [c.width - 8, 8]].map(p => [...x.getImageData(p[0], p[1], 1, 1).data]);
@@ -69,6 +75,7 @@ const os = require('node:os');
     if (blue(pixels[0]) || !blue(pixels[1])) throw new Error('Camera was not composited at the bubble position: ' + JSON.stringify(pixels));
     if ((await readdir(folder)).length) throw new Error('Partial recording leaked into OneDrive');
 
+    mark('pause and restart');
     await controls.locator('#pause').click();
     await expect(controls.locator('#pause')).toHaveText('Continuă');
     const frozen = await page.locator('#timer').textContent();
@@ -85,10 +92,11 @@ const os = require('node:os');
     await expect(page.locator('.record-info p')).toContainText('În OneDrive');
     await expect.poll(() => page.evaluate(() => busyRecording)).toBe(false);
     if ((await readdir(folder)).length !== 1 || (await readdir(staging)).length) throw new Error('Restart left files behind');
+    mark('preview seeking');
     await page.locator('.video-icon').click();
     const seek = await page.evaluate(async () => {
-      const v = $('preview'); if (v.readyState < 2) await new Promise(done => v.oncanplay = done);
-      v.muted = true; const go = t => new Promise(done => { v.onseeked = done; v.currentTime = t; });
+      const v = $('preview'); if (v.readyState < 2) await new Promise((done, fail) => { v.oncanplay = done; setTimeout(() => fail(new Error('preview never became playable')), 15000); });
+      v.muted = true; const go = t => new Promise((done, fail) => { v.onseeked = done; setTimeout(() => fail(new Error('seek to ' + t + ' s did not finish')), 10000); v.currentTime = t; });
       await go(1.5); const forward = v.currentTime; await go(.3); return { duration: v.duration, forward, back: v.currentTime };
     });
     if (!(seek.duration > 1.5 && seek.duration < 10) || Math.abs(seek.forward - 1.5) > .1 || Math.abs(seek.back - .3) > .1) throw new Error('Cannot seek: ' + JSON.stringify(seek));
@@ -100,6 +108,7 @@ const os = require('node:os');
     await expect(page.locator('#status')).toContainText('Link copiat');
     if (!(await app.evaluate(() => global.recorderFixture.linkedFile)).startsWith(folder)) throw new Error('Wrong file linked');
 
+    mark('highlights');
     // Screen source: highlight tools are available and draw; then discard leaves nothing behind.
     await page.evaluate(() => { source = { id: 'screen:0:0', name: 'Screen' }; }); await useSource('screen:0:0');
     await page.locator('#start').click();
@@ -125,16 +134,19 @@ const os = require('node:os');
     await expect.poll(() => page.evaluate(() => busyRecording), { timeout: 15000 }).toBe(false);
     if ((await readdir(folder)).length !== 1 || (await readdir(staging)).length) throw new Error('Discard left files behind');
 
+    mark('countdown cancel');
     // Countdown can be cancelled; closing the main window closes the bubble too.
     await page.locator('#start').click(); await overlay('countdown'); await page.evaluate(() => stop());
     await expect.poll(() => page.evaluate(() => busyRecording), { timeout: 15000 }).toBe(false);
 
+    mark('camera only');
     await page.locator('[data-mode=camera]').click();
     await page.locator('#start').click();
     await expect(page.locator('#timer')).toHaveText('00:02', { timeout: 20000 });
     await page.evaluate(() => stop());
     await expect(page.locator('.recording-row')).toHaveCount(2, { timeout: 15000 });
     await expect.poll(() => page.evaluate(() => busyRecording)).toBe(false);
+    mark('closing');
     const closed = process.platform === 'darwin' ? null : app.waitForEvent('close');
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('index.html')).close(); });
     // macOS apps stay running without windows; there the overlays must still be gone.
