@@ -3,6 +3,7 @@
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 
 const LINK = /^https:\/\/(1drv\.ms|onedrive\.live\.com|[\w-]+\.sharepoint\.com)\//i;
 const isLink = text => LINK.test(String(text).trim());
@@ -11,7 +12,13 @@ function isInside(root, file) {
   const relative = path.relative(path.resolve(root), path.resolve(file));
   return relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
 }
+// Personal account only: the macOS client names its folder OneDrive-Personal; work accounts use OneDrive-<organisation>.
+function macPersonalFolder(home = os.homedir()) {
+  return [path.join(home, 'Library', 'CloudStorage', 'OneDrive-Personal'), path.join(home, 'OneDrive')]
+    .find(folder => { try { return fs.statSync(folder).isDirectory(); } catch { return false; } }) || '';
+}
 function detectPersonalFolder() {
+  if (process.platform === 'darwin') return macPersonalFolder();
   if (process.platform !== 'win32') return '';
   const candidates = [];
   try {
@@ -88,4 +95,4 @@ while ($clock.Elapsed.TotalSeconds -lt 40) { [Windows.Forms.Application]::DoEven
     ? 'Comanda „Copy Link” nu este disponibilă. Verifică dacă OneDrive rulează și ești autentificat.'
     : 'OneDrive nu a returnat un link. Verifică dacă OneDrive rulează și există internet, apoi reîncearcă.');
 }
-module.exports = { isLink, isInside, detectPersonalFolder, isManaged, waitUntilSynced, copyLink };
+module.exports = { isLink, isInside, macPersonalFolder, detectPersonalFolder, isManaged, waitUntilSynced, copyLink };

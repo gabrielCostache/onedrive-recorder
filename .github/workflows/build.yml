@@ -12,6 +12,8 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # attaches the macOS build to the release of a pushed tag
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,6 +28,35 @@ jobs:
       - run: npm run dist -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Check the macOS download as a user would get it
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip=$(ls dist/OneDrive-Recorder-*-mac.zip)
+          check=$(mktemp -d)
+          ditto -x -k "$zip" "$check"
+          app="$check/OneDrive Recorder.app"
+          # An invalid or missing signature is what makes macOS call a downloaded app "damaged".
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | grep -E 'Signature=adhoc|Identifier='
+          archs=$(lipo -archs "$app/Contents/MacOS/OneDrive Recorder")
+          echo "architectures: $archs"
+          [[ "$archs" == *x86_64* && "$archs" == *arm64* ]]
+          test -f "$app/Contents/Resources/icon.icns"
+          node test/packaged-smoke.cjs "$app/Contents/MacOS/OneDrive Recorder"
+          # The Intel half, through Rosetta when the runner has it.
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 "$app/Contents/MacOS/OneDrive Recorder" --use-fake-device-for-media-stream & pid=$!
+            sleep 25
+            kill -0 "$pid" && echo "Intel build is running under Rosetta"
+            kill "$pid"
+          else
+            echo "Rosetta is not available on this runner; the Intel half was not started."
+          fi
+      - name: Start the packaged Windows app
+        if: runner.os == 'Windows'
+        run: node test/packaged-smoke.cjs "dist/win-unpacked/OneDrive Recorder.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: onedrive-recorder-${{ matrix.os }}
@@ -35,3 +66,15 @@ jobs:
             dist/*.zip
             dist/*.AppImage
             dist/*.deb
+      # The Windows exe is published from the build tested on a real PC; the macOS files come from here.
+      - name: Attach the macOS build to the release
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 30); do
+            gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break
+            echo "Waiting for release $GITHUB_REF_NAME"; sleep 20
+          done
+          gh release upload "$GITHUB_REF_NAME" dist/OneDrive-Recorder-*-mac.zip dist/OneDrive-Recorder-*-mac.dmg --clobber

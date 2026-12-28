@@ -17,3 +17,16 @@ test('folder containment is not fooled by siblings or traversal', () => {
   assert.ok(!isInside(root, root + '2'));
   assert.ok(!isInside(root, path.join(root, '..', 'b.webm')));
 });
+
+test('the macOS personal OneDrive folder is found, work folders are not', async () => {
+  const fsp = require('node:fs/promises'), os = require('node:os');
+  const { macPersonalFolder } = require('../src/onedrive.cjs');
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'recorder-mac-'));
+  try {
+    assert.equal(macPersonalFolder(home), '');
+    await fsp.mkdir(path.join(home, 'Library', 'CloudStorage', 'OneDrive-Contoso'), { recursive: true });
+    assert.equal(macPersonalFolder(home), '');
+    await fsp.mkdir(path.join(home, 'Library', 'CloudStorage', 'OneDrive-Personal'));
+    assert.equal(macPersonalFolder(home), path.join(home, 'Library', 'CloudStorage', 'OneDrive-Personal'));
+  } finally { await fsp.rm(home, { recursive: true, force: true }); }
+});

@@ -1,6 +1,6 @@
 {
   "name": "onedrive-recorder",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "description": "Screen recording saved directly in a locally synced OneDrive folder",
   "author": "OneDrive Recorder contributors",
@@ -36,14 +36,29 @@
     ],
     "mac": {
       "target": [
-        "dmg",
-        "zip"
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
       ],
       "category": "public.app-category.productivity",
       "extendInfo": {
         "NSCameraUsageDescription": "Afișează camera ta în videoclipuri, când o activezi.",
         "NSMicrophoneUsageDescription": "Înregistrează vocea ta în videoclipuri, când activezi microfonul."
-      }
+      },
+      "icon": "build/icon-mac.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "OneDrive-Recorder-${version}-mac.${ext}"
     },
     "win": {
       "target": [
@@ -61,6 +76,9 @@
       ],
       "category": "AudioVideo",
       "maintainer": "OneDrive Recorder contributors"
+    },
+    "dmg": {
+      "artifactName": "OneDrive-Recorder-${version}-mac.${ext}"
     }
   },
   "dependencies": {
